@@ -1,0 +1,7 @@
+name = "signalfield-gate"
+main = "worker/index.js"
+compatibility_date = "2026-12-12"
+
+# 可选：自定义挑战包（JSON 字符串）。也可直接编辑 server/registry.mjs。
+# [vars]
+# CUSTOM_PACKS = '[{"challenge":{...},"dataset":{...}}]'

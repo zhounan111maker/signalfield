@@ -1,14 +1,18 @@
 {
   "name": "signalfield",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "SignalField 信号场 · 跨场域全民研究（UGR）最小可运行原型：AI 翻译 + 可验证闸门 + 哈希链归属账本。",
+  "description": "SignalField 信号场 · 跨场域全民研究（UGR）最小可运行原型：AI 翻译 + 可验证闸门 + 哈希链归属账本 + 可选服务端隐藏闸门 + 挑战编辑器。",
   "scripts": {
-    "test": "node tests/run-tests.mjs && node tests/smoke-views.mjs",
+    "test": "node tests/run-tests.mjs && node tests/smoke-views.mjs && node tests/server-gate.test.mjs && node tests/editor-pack.test.mjs",
     "test:unit": "node tests/run-tests.mjs",
     "test:views": "node tests/smoke-views.mjs",
-    "serve": "python3 -m http.server 8000"
+    "test:server": "node tests/server-gate.test.mjs",
+    "test:editor": "node tests/editor-pack.test.mjs",
+    "serve": "python3 -m http.server 8000",
+    "dev:gate": "node server/dev-server.mjs",
+    "deploy:gate": "npx wrangler deploy"
   },
   "keywords": [
     "UGR",

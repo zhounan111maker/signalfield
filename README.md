@@ -54,11 +54,15 @@ python3 -m http.server 8000
 # 方式 B：Node 自带
 npx serve .
 
-# 跑测试（12 个引擎单测 + 全部路由的视图渲染冒烟）
+# 方式 C：一体化开发服务器（静态站 + /api 服务端闸门同端口，用于本地验证“服务端模式”）
+node server/dev-server.mjs        # http://localhost:8123
+
+# 跑全部测试（引擎单测 + 视图冒烟 + 服务端闸门 + 编辑器包，共 44 项断言）
 npm test
 ```
 
 > 直接双击 `index.html` 用 `file://` 打开会因 ES Module 的 CORS 限制而白屏，请用上面的静态服务器。
+> 纯静态部署（GitHub Pages）用方式 A/B 即可；`server/dev-server.mjs` 与 `worker/` 只在你要跑**服务端隐藏闸门**时才需要。
 
 ## 4. 功能与板块
 
@@ -77,6 +81,15 @@ npm test
 - **闸门结果页**：通过/不通过、逐项指标、基线与 oracle 并列、跑前写死的门槛与判定理由；
 - **归属账本**：append-only、哈希链、纠错以**负向条目**追加（不改写历史）、链完整性自检、导出 JSON、清空演示数据；
 - **排行榜**：区分「已验证」与「总提交」，按板块统计验证率——未通过的尝试留痕但不计分。
+
+### 两种闸门模式（v0.2.0）
+
+- **本地演示闸门（默认）**：含答案的评测内核 `src/gate-core.js` 按需动态加载，离线可用；答案随包可见，仅用于演示与自测。
+- **服务端闸门**：在提交页「设置」里把闸门模式切到 `server` 并填写服务地址后，浏览器**不再下载** `gate-core.js`，只把 artifact POST 到 `/api/gate`；答案/隐藏标签留在服务端，返回前经 `sanitizeGateResult` 脱敏（精确题失败不回传正确答案与解释，防枚举；异常题不回传 oracle 最优规则）。
+
+### 挑战编辑器（`#/editor`，v0.2.0）
+
+研究者可在浏览器里构建三种闸门的自定义挑战：公共元数据 + 隐藏数据集，支持内置生成器或粘贴 CSV、**本地自测门槛可达性**（用参考解跑一遍，避免发布不可达门槛）、保存到本机并立即接入挑战广场、导出 `{challenge, dataset}` 挑战包 JSON。导出包放入 `server/registry.mjs` 重新部署 Worker，即可让所有用户走服务端隐藏闸门。
 
 ## 5. 架构：账本为根，状态为缓存
 
@@ -106,7 +119,7 @@ npm test
 
 这是一个**客户端演示**，不是可直接用于学术结论的生产系统：
 
-1. **答案键随包发布**：隐藏标签、真值系数、oracle 都在前端代码里，懂技术的人可以直接读到；真实实验必须把闸门放到**服务端**并使用独立隐藏测试集，避免调参泄漏。
+1. **默认仍是客户端演示**：本地模式下隐藏标签、真值系数、oracle 都在按需加载的 `gate-core.js` 里，懂技术的人可以读到。v0.2.0 已提供**服务端闸门**（`server/` + `worker/`，见第 8 节）：切到 server 模式后浏览器不下载答案内核、精确题失败不回传答案；但**默认部署在 GitHub Pages 上的仍是纯静态本地模式**，要真正隐藏答案必须自行部署 Worker 并在设置里切换。生产实验还应使用独立隐藏测试集、服务端账本与速率限制。
 2. **哈希链不是密码学签名**：`cyrb53` 只做跨浏览器/Node 一致的完整性自检，不防持有源码者的主动伪造，也没有身份认证。
 3. **数据不出浏览器**：账本与设置仅存于本机 `localStorage`，不向任何服务器上报；可选 LLM 调用会把你填写的内容发送到你自己配置的 API Base。
 4. **“全民贡献”是假设而非结论**：当前三个挑战是精心构造的演示题，不代表真实研究场域的难度与分布。
@@ -135,6 +148,31 @@ git push -u origin main
 
 > 所有资源都使用相对路径（`./src/...`、`./styles/...`），因此放在项目子路径 `/signalfield/` 下也能正常加载。
 
+### 8.1 可选：部署服务端隐藏闸门（Cloudflare Worker）
+
+服务端闸门是框架无关的 Web handler（`server/gate-handler.mjs`），同构复用于 Cloudflare Worker、Vercel Function 或任意 Node 服务。
+
+**本地先验证（无需任何云账号）：**
+
+```bash
+node server/dev-server.mjs        # 静态站 + /api 同端口，打开 http://localhost:8123
+# 提交页 → 设置 → 闸门模式选「服务端闸门」→ 地址填 http://localhost:8123 → 保存
+```
+
+**部署到 Cloudflare Workers（免费额度足够演示）：**
+
+```bash
+npx wrangler login                # 用你自己的 Cloudflare 账号授权（本仓库不内置任何凭证）
+npm run deploy:gate               # 等价于 npx wrangler deploy，读取 wrangler.toml
+# 得到 https://signalfield-gate.<你的子域>.workers.dev
+```
+
+然后在应用「设置 → 服务端闸门地址」填入该 URL。接口：`GET /api/health`、`GET /api/challenges`（仅公开元数据）、`POST /api/gate`。
+
+**发布自定义挑战到服务端：** 编辑器导出的挑战包 JSON 粘贴进 `server/registry.mjs` 的 `CUSTOM_PACKS`（或设为 Worker 环境变量 `CUSTOM_PACKS`），重新 `wrangler deploy`。注意：挑战包内含答案，**不要**放进公开的前端目录或提交到 Pages 静态产物。
+
+> 没有 Cloudflare 账号也可以用 `server/dev-server.mjs` 跑本地服务端模式，或把 `gate-handler.mjs` 适配到 Vercel/其它 Node 平台；本仓库不声称服务端已由作者代为上线。
+
 ## 9. 目录结构
 
 ```
@@ -142,13 +180,25 @@ signalfield/
 ├── index.html               # 导航壳 + <main id="app"> 挂载点
 ├── styles/main.css          # 设计系统与响应式（无框架）
 ├── src/
-│   ├── engine.js             # 纯逻辑：种子数据/翻译器/三闸门/哈希链账本/排行榜
-│   ├── store.js              # localStorage / sessionStorage 持久化
-│   ├── views.js              # 七个板块的视图渲染与事件绑定
+│   ├── engine.js             # 客户端安全核心：公开元数据/翻译器/哈希链账本/排行榜/自定义挑战注册表
+│   ├── gate-core.js         # 【含答案】数据集 + 三闸门评测 + 服务端脱敏（本地模式按需加载）
+│   ├── gate-service.js     # 闸门模式分发：local 动态加载 gate-core / server 走远程
+│   ├── gate-remote.js       # 服务端闸门 fetch 客户端
+│   ├── store.js              # localStorage / sessionStorage 持久化（含自定义挑战包）
+│   ├── views.js              # 各板块视图渲染与事件绑定
+│   ├── views-editor.js       # 挑战编辑器（三闸门表单/自测/保存/导出）
 │   └── main.js               # 哈希路由 + 应用状态 + 挂载
+├── server/
+│   ├── gate-handler.mjs      # 框架无关 Web handler（/api/health|challenges|gate）
+│   ├── registry.mjs          # 服务端自定义挑战包注册表（部署侧，含答案）
+│   └── dev-server.mjs       # 零依赖本地一体化服务器（静态 + /api）
+├── worker/index.js           # Cloudflare Worker 入口（适配 gate-handler）
+├── wrangler.toml             # Worker 部署配置
 ├── tests/
-│   ├── run-tests.mjs         # 12 个引擎单测（node:test 风格断言）
-│   └── smoke-views.mjs       # 13 项视图渲染冒烟（Node 内渲染全部路由）
+│   ├── run-tests.mjs         # 12 个引擎单测
+│   ├── smoke-views.mjs       # 13 项视图渲染冒烟（含编辑器与自定义门槛）
+│   ├── server-gate.test.mjs  # 14 项服务端闸门/脱敏/防枚举测试
+│   └── editor-pack.test.mjs  # 5 项编辑器生成器与门槛可达性测试
 ├── .github/workflows/pages.yml
 ├── package.json
 ├── LICENSE
@@ -157,10 +207,11 @@ signalfield/
 
 ## 10. 路线图
 
-- [ ] 服务端闸门：隐藏测试集、服务端评测、防答案键泄漏；
-- [ ] 账号与签名账本：Ed25519 签名、贡献者身份、可验证时间戳；
+- [x] 服务端闸门最小版：框架无关 handler + Cloudflare Worker 适配 + 脱敏/防枚举测试（**代码就绪，需用你自己的 Cloudflare 账号部署**）；
+- [x] 挑战编辑器：三闸门表单、本地自测门槛可达性、本机保存、导出挑战包；
+- [ ] 账号与签名账本：Ed25519 签名、贡献者身份、可验证时间戳、服务端账本；
+- [ ] 服务端挑战包的在线发布与版本管理（当前为导出包 + 手动放入 `server/registry.mjs` 重新部署）；
 - [ ] 真实数据集与更多板块（环境/医疗/社会科学现场观察）；
-- [ ] 挑战编辑器：让研究者自己发布带闸门的小挑战；
 - [ ] 三臂预注册实验的真实招募与数据回收；
 - [ ] 与 AI agent 运行时（Claude Code / Codex / Gemini CLI）的对接，把“翻译”环节自动化。
 

@@ -1,10 +1,12 @@
 // tests/smoke-views.mjs — 在 Node 中渲染全部视图，捕获模板/undefined 错误（不依赖 DOM）。
 import assert from 'node:assert/strict';
 import { Views } from '../src/views.js';
-import { buildDatasets, createLedger, getChallenge, translateSignal, evaluate, appendEntry } from '../src/engine.js';
+import { EditorViews } from '../src/views-editor.js';
+import { createLedger, getChallenge, translateSignal, appendEntry, setCustomChallenges } from '../src/engine.js';
+import { buildDatasets, evaluate } from '../src/gate-core.js';
 
 const ds = buildDatasets();
-const app = { ledger: createLedger(), settings: {}, pseudo: '测试者', datasets: ds, draft: null, toast() {}, navigate() {} };
+const app = { ledger: createLedger(), settings: {}, pseudo: '测试者', datasets: ds, customPacks: [], draft: null, toast() {}, navigate() {} };
 let n = 0;
 function render(name, fn) {
   const html = fn();
@@ -44,6 +46,23 @@ render('ledger', () => Views.ledger.render(app));
 render('leaderboard', () => Views.leaderboard.render(app));
 render('prereg', () => Views.prereg.render(app));
 render('about', () => Views.about.render(app));
+
+// 挑战编辑器（空 + 含已存包）
+render('editor', () => EditorViews.editor.render(app));
+app.customPacks = [{ challenge: { id: 'demo-x', board: 'formal', gate: 'exact', title: '演示题', pass: { exact: true } }, dataset: {} }];
+render('editor:with-pack', () => EditorViews.editor.render(app));
+
+// 自定义挑战的提交页门槛文案必须来自其自身 pass（不写死内置数值）
+setCustomChallenges([{
+  id: 'custom-ols', board: 'analogy', gate: 'ols-mae', datasetKey: 'custom-ols',
+  title: '自定义回归', summary: 's', brief: 'b', baselineNote: '无', signalTypes: ['cross_analogy'],
+  fields: [{ key: 'features', label: 'f', type: 'multiselect', options: [{ v: 'x1', l: 'A' }] }],
+  pass: { improvement: 0.3 },
+}]);
+const customSubmit = Views.submit.render(app, 'custom-ols');
+assert.ok(customSubmit.includes('改善 ≥ 30%'), '自定义门槛 30% 未正确渲染');
+assert.ok(customSubmit.includes('无。通过门槛'), 'baselineNote 缺省应回退为“无”');
+console.log('  ✓ submit:custom-threshold');
 
 // 空状态
 app.draft = null;

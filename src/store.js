@@ -5,6 +5,7 @@ const LEDGER_KEY = 'signalfield.ledger.v1';
 const SETTINGS_KEY = 'signalfield.settings.v1';
 const PSEUDO_KEY = 'signalfield.pseudo.v1';
 const DRAFT_KEY = 'signalfield.draft.v1';
+const CUSTOM_KEY = 'signalfield.challenges.v1';
 
 export function loadLedger() {
   try {
@@ -48,5 +49,16 @@ export function loadDraft() {
 }
 export function clearDraft() {
   sessionStorage.removeItem(DRAFT_KEY);
+}
+
+// 挑战编辑器产出的自定义挑战包 [{challenge, dataset}]，仅存本机
+export function loadCustomPacks() {
+  try {
+    const arr = JSON.parse(localStorage.getItem(CUSTOM_KEY) || '[]');
+    return Array.isArray(arr) ? arr : [];
+  } catch { return []; }
+}
+export function saveCustomPacks(packs) {
+  localStorage.setItem(CUSTOM_KEY, JSON.stringify(packs || []));
 }
 export { verifyChain };

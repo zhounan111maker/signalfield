@@ -1,10 +1,11 @@
 // tests/run-tests.mjs — 纯逻辑测试，node tests/run-tests.mjs 运行（无需依赖）。
 import assert from 'node:assert/strict';
 import {
-  buildDatasets, CHALLENGES, getChallenge, translateSignal, evaluate,
+  CHALLENGES, getChallenge, translateSignal,
   createLedger, appendEntry, appendCorrection, verifyChain, aggregateLeaderboard,
   cyrb53,
 } from '../src/engine.js';
+import { buildDatasets, evaluate } from '../src/gate-core.js';
 
 const ds = buildDatasets();
 let passed = 0;

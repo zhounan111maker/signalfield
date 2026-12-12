@@ -1,9 +1,10 @@
 // src/views.js — 七个板块的视图渲染与事件绑定。纯字符串模板 + 事件委托。
 import {
-  CHALLENGES, BOARDS, getChallenge, translateSignal, translateWithLLM,
-  evaluate, appendEntry, appendCorrection, verifyChain, aggregateLeaderboard, createLedger,
+  BOARDS, getChallenge, allChallenges, translateSignal, translateWithLLM,
+  appendEntry, appendCorrection, verifyChain, aggregateLeaderboard, createLedger,
 } from './engine.js';
 import { saveLedger, saveSettings, savePseudo, saveDraft, clearDraft } from './store.js';
+import { evaluateGate, configureGate } from './gate-service.js';
 
 /* ---------------- 小工具 ---------------- */
 export function esc(s) {
@@ -25,6 +26,13 @@ function signalLabel(t) {
 function gateLabel(g) {
   return { 'anomaly-f1': 'F1 闸门', 'ols-mae': 'MAE 闸门', exact: '精确匹配' }[g] || g;
 }
+// 门槛文案从挑战自身的 pass 配置生成（内置与编辑器自定义挑战一致，不写死数值）
+function gateThresholdText(ch) {
+  const p = ch.pass || {};
+  if (ch.gate === 'anomaly-f1') return `F1 ≥ ${p.f1 ?? 0.8} 且超过基线 ${p.beatBaseline ?? 0.05}`;
+  if (ch.gate === 'ols-mae') return `测试集 MAE 较均值基线改善 ≥ ${((p.improvement ?? 0.15) * 100).toFixed(0)}%`;
+  return '答案精确匹配';
+}
 function stepper(active) {
   const steps = ['提交信号', 'AI 翻译', '验证闸门', '写入账本'];
   return `<div class="stepper">${steps.map((s, i) => {
@@ -37,9 +45,10 @@ function stepper(active) {
 function home(app) {
   const lb = aggregateLeaderboard(app.ledger);
   const chain = verifyChain(app.ledger);
+  const challenges = allChallenges();
   const boardCounts = {};
-  for (const c of CHALLENGES) boardCounts[c.board] = (boardCounts[c.board] || 0) + 1;
-  const cards = CHALLENGES.map((c) => {
+  for (const c of challenges) boardCounts[c.board] = (boardCounts[c.board] || 0) + 1;
+  const cards = challenges.map((c) => {
     const verified = app.ledger.entries.filter((e) => e.kind === 'contribution' && e.challengeId === c.id && e.gate && e.gate.passed).length;
     const b = BOARDS[c.board];
     return `
@@ -67,7 +76,7 @@ function home(app) {
       <span class="hero-tag">AI 翻译</span><span class="hero-tag">验证闸门</span><span class="hero-tag">归属账本</span>
     </div>
     <div class="hero-stats">
-      <div class="hero-stat"><b>${CHALLENGES.length}</b><span>个可验证挑战</span></div>
+      <div class="hero-stat"><b>${challenges.length}</b><span>个可验证挑战</span></div>
       <div class="hero-stat"><b>${lb.verifiedCount}</b><span>条已验证贡献</span></div>
       <div class="hero-stat"><b>${lb.contributors.length}</b><span>位贡献者</span></div>
       <div class="hero-stat"><b>${chain.valid ? '完整' : '异常'}</b><span>账本哈希链</span></div>
@@ -112,7 +121,7 @@ function bindHome(root) {
 function submitView(app, id) {
   const ch = getChallenge(id);
   if (!ch) return `<div class="empty">挑战不存在。<a href="#/">返回广场</a></div>`;
-  const typeOptions = ch.signalTypes.map((t) => `<option value="${t}">${signalLabel(t)}</option>`).join('');
+  const typeOptions = (ch.signalTypes || []).map((t) => `<option value="${t}">${signalLabel(t)}</option>`).join('');
   const fieldsHtml = ch.fields.map((f) => {
     const wrap = `data-field-wrap="${f.key}"`;
     if (f.type === 'select') {
@@ -134,7 +143,7 @@ function submitView(app, id) {
     <div class="meta-row" style="margin-bottom:10px">${boardBadge(ch.board)}<span class="chip gate">${gateLabel(ch.gate)}</span></div>
     <h2>${esc(ch.title)}</h2>
     <p class="prose">${esc(ch.brief)}</p>
-    <div class="callout">${esc(ch.baselineNote)}。通过门槛：${ch.gate === 'anomaly-f1' ? 'F1 ≥ 0.80 且超过基线 0.05' : ch.gate === 'ols-mae' ? '测试集 MAE 较均值基线改善 ≥ 15%' : '答案精确匹配'}。</div>
+    <div class="callout">${esc(ch.baselineNote || '无')}。通过门槛：${gateThresholdText(ch)}。</div>
   </div>
 
   <div class="panel">
@@ -226,6 +235,19 @@ function translateView(app, id) {
     <details style="margin-top:14px">
       <summary class="small muted" style="cursor:pointer">可选：接入 OpenAI 兼容大模型（密钥仅存于本浏览器 localStorage，不随仓库上传）</summary>
       <form id="settingsForm" class="form-grid" style="margin-top:12px" autocomplete="off">
+        <div class="form-field full">
+          <label>验证闸门模式</label>
+          <select id="setGateMode" name="gateMode">
+            <option value="local" ${(app.settings.gateMode || 'local') === 'local' ? 'selected' : ''}>本地演示闸门（答案随包可见，离线可用）</option>
+            <option value="server" ${app.settings.gateMode === 'server' ? 'selected' : ''}>服务端闸门（答案隐藏，需先部署 Worker）</option>
+          </select>
+        </div>
+        <div class="form-field full" id="gateEndpointWrap" style="${app.settings.gateMode === 'server' ? '' : 'display:none'}">
+          <label>闸门服务地址（Cloudflare Worker / Vercel Function）</label>
+          <input type="text" id="setGateEndpoint" name="gateEndpoint" autocomplete="off" placeholder="https://signalfield-gate.&lt;你的子域&gt;.workers.dev" value="${esc(app.settings.gateEndpoint || '')}">
+          <span class="hint">服务端模式下，浏览器不会下载含答案的评测内核；评测只在该服务上发生。</span>
+        </div>
+        <div class="form-field full" style="margin-top:6px;font-weight:700;color:var(--ink-2)">可选：接入 OpenAI 兼容大模型做翻译</div>
         <div class="form-field"><label>API Base</label><input type="text" id="setApiBase" name="apiBase" autocomplete="off" placeholder="https://api.openai.com/v1" value="${esc(app.settings.apiBase || '')}"></div>
         <div class="form-field"><label>模型名</label><input type="text" id="setModel" name="model" autocomplete="off" placeholder="gpt-4o-mini" value="${esc(app.settings.model || '')}"></div>
         <div class="form-field full"><label>API Key</label><input type="password" id="setApiKey" placeholder="sk-..." autocomplete="new-password" value="${esc(app.settings.apiKey || '')}"></div>
@@ -244,15 +266,25 @@ function translateView(app, id) {
 }
 
 function bindTranslate(root, app) {
+  const gateModeSel = root.querySelector('#setGateMode');
+  const endpointWrap = root.querySelector('#gateEndpointWrap');
+  gateModeSel?.addEventListener('change', () => {
+    if (endpointWrap) endpointWrap.style.display = gateModeSel.value === 'server' ? '' : 'none';
+  });
+
   root.querySelector('#settingsForm')?.addEventListener('submit', (e) => {
     e.preventDefault();
+    const prev = app.settings || {};
     const s = {
+      ...prev,
+      gateMode: gateModeSel ? gateModeSel.value : (prev.gateMode || 'local'),
+      gateEndpoint: root.querySelector('#setGateEndpoint')?.value.trim() || '',
       apiBase: root.querySelector('#setApiBase').value.trim(),
       model: root.querySelector('#setModel').value.trim(),
       apiKey: root.querySelector('#setApiKey').value.trim(),
     };
-    app.settings = s; saveSettings(s);
-    app.toast('设置已保存在本地浏览器', 'ok');
+    app.settings = s; saveSettings(s); configureGate(s);
+    app.toast(s.gateMode === 'server' ? '已切换到服务端闸门模式' : '已保存，使用本地演示闸门', 'ok');
   });
   root.querySelector('[data-action="retranslate-llm"]')?.addEventListener('click', async (e) => {
     const btn = e.currentTarget; btn.disabled = true; btn.textContent = '翻译中…';
@@ -262,11 +294,19 @@ function bindTranslate(root, app) {
     app.toast(tr.method === 'llm' ? 'LLM 翻译完成' : 'LLM 不可用，已用本地引擎', tr.method === 'llm' ? 'ok' : 'err');
     app.render();
   });
-  root.querySelector('[data-action="run-gate"]')?.addEventListener('click', () => {
+  root.querySelector('[data-action="run-gate"]')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
     const ch = getChallenge(app.draft.challengeId);
-    const gateResult = evaluate(ch, app.draft.translation.artifact, app.datasets);
-    app.draft.gateResult = gateResult; saveDraft(app.draft);
-    app.navigate(`#/gate/${ch.id}`);
+    if (!ch) { app.toast('挑战不存在', 'err'); return; }
+    btn.disabled = true; const old = btn.textContent; btn.textContent = '评测中…';
+    try {
+      const gateResult = await evaluateGate(ch, app.draft.translation.artifact, app);
+      app.draft.gateResult = gateResult; saveDraft(app.draft);
+      app.navigate(`#/gate/${ch.id}`);
+    } catch (err) {
+      app.toast(`闸门调用失败：${err.message}`, 'err');
+      btn.disabled = false; btn.textContent = old;
+    }
   });
 }
 
@@ -303,7 +343,7 @@ function gateView(app, id) {
     </div>
     <div class="metric-grid">${metrics}${extra}${oracle}</div>
     ${explain}
-    <div class="callout">门槛在跑之前写死：${ch.gate === 'anomaly-f1' ? 'F1≥0.80 且超过基线 0.05' : ch.gate === 'ols-mae' ? 'MAE 较基线改善≥15%' : '精确匹配'}。闸门只认指标，不认人气。</div>
+    <div class="callout">门槛在跑之前写死：${gateThresholdText(ch)}。闸门只认指标，不认人气。</div>
 
     <div style="display:flex;gap:10px;margin-top:18px;flex-wrap:wrap">
       <button class="btn ${r.passed ? 'btn-success' : 'btn-ghost'}" data-action="write-ledger">${r.passed ? '写入归属账本 →' : '仍写入账本（未通过·不计分）'}</button>

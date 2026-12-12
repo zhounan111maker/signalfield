@@ -224,3 +224,11 @@ td.num, th.num { text-align: right; font-family: var(--mono); }
   .app { padding: 20px 14px 50px; }
   .panel { padding: 18px; }
 }
+
+/* ============================ 挑战编辑器 ============================ */
+.ed-block { border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin: 12px 0; background: #fbfcfe; }
+.ed-sub { margin-top: 6px; }
+.ed-json { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; line-height: 1.55; width: 100%; }
+.callout.bad { border-left-color: var(--red); background: var(--red-soft); }
+.callout code, .prose code { background: var(--bg); border: 1px solid var(--line); border-radius: 5px; padding: 1px 6px; font-size: 12.5px; }
+.ed-block .form-field label { font-size: 13px; }
