@@ -1,0 +1,534 @@
+// src/views.js — 七个板块的视图渲染与事件绑定。纯字符串模板 + 事件委托。
+import {
+  CHALLENGES, BOARDS, getChallenge, translateSignal, translateWithLLM,
+  evaluate, appendEntry, appendCorrection, verifyChain, aggregateLeaderboard, createLedger,
+} from './engine.js';
+import { saveLedger, saveSettings, savePseudo, saveDraft, clearDraft } from './store.js';
+
+/* ---------------- 小工具 ---------------- */
+export function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+function fmtTime(iso) {
+  try { return new Date(iso).toLocaleString('zh-CN', { hour12: false }); } catch { return iso; }
+}
+function boardBadge(id) {
+  const b = BOARDS[id] || { label: id, color: '#6b7c8f' };
+  return `<span class="chip board" style="background:${b.color}">${esc(b.label)}</span>`;
+}
+function signalLabel(t) {
+  return {
+    field_observation: '场域观察', anomaly_clue: '异常线索', cross_analogy: '跨域类比',
+    causal_hypothesis: '因果假设', formal_answer: '形式化答案', correction: '纠错',
+  }[t] || t;
+}
+function gateLabel(g) {
+  return { 'anomaly-f1': 'F1 闸门', 'ols-mae': 'MAE 闸门', exact: '精确匹配' }[g] || g;
+}
+function stepper(active) {
+  const steps = ['提交信号', 'AI 翻译', '验证闸门', '写入账本'];
+  return `<div class="stepper">${steps.map((s, i) => {
+    const cls = i + 1 < active ? 'done' : i + 1 === active ? 'active' : '';
+    return `<div class="step ${cls}"><span class="num">${i + 1 < active ? '✓' : i + 1}</span>${s}</div>${i < steps.length - 1 ? '<div class="step-line"></div>' : ''}`;
+  }).join('')}</div>`;
+}
+
+/* ============================ 挑战广场 ============================ */
+function home(app) {
+  const lb = aggregateLeaderboard(app.ledger);
+  const chain = verifyChain(app.ledger);
+  const boardCounts = {};
+  for (const c of CHALLENGES) boardCounts[c.board] = (boardCounts[c.board] || 0) + 1;
+  const cards = CHALLENGES.map((c) => {
+    const verified = app.ledger.entries.filter((e) => e.kind === 'contribution' && e.challengeId === c.id && e.gate && e.gate.passed).length;
+    const b = BOARDS[c.board];
+    return `
+    <article class="card" data-board-card="${c.board}">
+      <div class="card-stripe" style="background:${b.color}"></div>
+      <div class="meta-row">${boardBadge(c.board)}<span class="chip gate">${gateLabel(c.gate)}</span></div>
+      <h3>${esc(c.title)}</h3>
+      <p class="summary">${esc(c.summary)}</p>
+      <div class="meta-row">
+        <span class="chip">${esc(c.baselineNote)}</span>
+      </div>
+      <div class="card-foot">
+        <span class="card-stat">已验证 <b>${verified}</b> 条 · 门槛 ${c.gate === 'anomaly-f1' ? 'F1≥0.80' : c.gate === 'ols-mae' ? 'MAE 改善≥15%' : '精确正确'}</span>
+        <a class="btn btn-primary btn-sm" href="#/submit/${c.id}">提交信号</a>
+      </div>
+    </article>`;
+  }).join('');
+
+  return `
+  <section class="hero">
+    <h1>把另一个场域的信号，翻译成可验证的研究贡献</h1>
+    <p>你不需要是专家。你带来的是一线现场的观察、跨域的类比、或一个被忽略的异常——经 AI 翻译为结构化假设，再由客观闸门检验，最后以哈希链账本留痕、可纠错、可溯源。</p>
+    <div class="hero-tags">
+      <span class="hero-tag">场域观察</span><span class="hero-tag">跨域类比</span><span class="hero-tag">形式化</span>
+      <span class="hero-tag">AI 翻译</span><span class="hero-tag">验证闸门</span><span class="hero-tag">归属账本</span>
+    </div>
+    <div class="hero-stats">
+      <div class="hero-stat"><b>${CHALLENGES.length}</b><span>个可验证挑战</span></div>
+      <div class="hero-stat"><b>${lb.verifiedCount}</b><span>条已验证贡献</span></div>
+      <div class="hero-stat"><b>${lb.contributors.length}</b><span>位贡献者</span></div>
+      <div class="hero-stat"><b>${chain.valid ? '完整' : '异常'}</b><span>账本哈希链</span></div>
+    </div>
+  </section>
+
+  <div class="section-head">
+    <div>
+      <h2>挑战广场</h2>
+      <div class="sub">按场域分区 · 每个挑战都有客观闸门，不凭投票定对错</div>
+    </div>
+    <div class="board-tabs" id="boardTabs">
+      <button class="board-tab active" data-action="filter-board" data-board="all">全部</button>
+      ${Object.values(BOARDS).map((b) => `<button class="board-tab" data-action="filter-board" data-board="${b.id}"><span class="board-dot" style="background:${b.color}"></span>${b.label} ${boardCounts[b.id] || 0}</button>`).join('')}
+    </div>
+  </div>
+  <div class="grid" id="challengeGrid">${cards}</div>
+
+  <div class="section-head"><div><h2>这套机制为什么成立</h2><div class="sub">它不是“全民瞎猜”，而是一条可审计的信号流水线</div></div></div>
+  <div class="grid">
+    <div class="card"><h3>① 采集：你带来的是“另一个场域”</h3><p class="summary">一线值班、患者、农户、使用者的现场知识，是专家不在场时的信号源；跨域类比则避开本学科的范式锁死。</p></div>
+    <div class="card"><h3>② 翻译：AI 把朴素信号结构化</h3><p class="summary">保留你的原文与溯源，把观察/类比翻译成可被闸门执行的规则、模型特征或形式答案；可接任意 OpenAI 兼容模型。</p></div>
+    <div class="card"><h3>③ 闸门：客观检验，而非点赞</h3><p class="summary">F1、MAE、精确匹配等预注册指标决定是否通过；基线与 oracle 同时展示，防止“自说自话”。</p></div>
+    <div class="card"><h3>④ 账本：哈希链留痕、可纠错</h3><p class="summary">每条贡献 append-only 入账，纠错以负向条目追加、不改写历史；篡改会被链校验检出。</p></div>
+  </div>`;
+}
+
+function bindHome(root) {
+  root.querySelectorAll('[data-action="filter-board"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      root.querySelectorAll('#boardTabs .board-tab').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      const board = btn.dataset.board;
+      root.querySelectorAll('[data-board-card]').forEach((card) => {
+        card.style.display = board === 'all' || card.dataset.boardCard === board ? '' : 'none';
+      });
+    });
+  });
+}
+
+/* ============================ 提交信号 ============================ */
+function submitView(app, id) {
+  const ch = getChallenge(id);
+  if (!ch) return `<div class="empty">挑战不存在。<a href="#/">返回广场</a></div>`;
+  const typeOptions = ch.signalTypes.map((t) => `<option value="${t}">${signalLabel(t)}</option>`).join('');
+  const fieldsHtml = ch.fields.map((f) => {
+    const wrap = `data-field-wrap="${f.key}"`;
+    if (f.type === 'select') {
+      return `<div class="form-field" ${wrap}><label>${esc(f.label)}</label>
+        <select name="${f.key}" data-field="${f.key}">${f.options.map((o) => `<option value="${o.v}">${esc(o.l)}</option>`).join('')}</select></div>`;
+    }
+    if (f.type === 'multiselect') {
+      return `<div class="form-field full" ${wrap}><label>${esc(f.label)}</label><div class="checks">
+        ${f.options.map((o) => `<label class="check"><input type="checkbox" name="${f.key}" value="${o.v}"> ${esc(o.l)}</label>`).join('')}
+      </div></div>`;
+    }
+    return `<div class="form-field" ${wrap}><label>${esc(f.label)}</label>
+      <input type="${f.type}" name="${f.key}" step="any" inputmode="decimal" placeholder="${esc(f.placeholder || '')}" /></div>`;
+  }).join('');
+
+  return `
+  ${stepper(1)}
+  <div class="panel">
+    <div class="meta-row" style="margin-bottom:10px">${boardBadge(ch.board)}<span class="chip gate">${gateLabel(ch.gate)}</span></div>
+    <h2>${esc(ch.title)}</h2>
+    <p class="prose">${esc(ch.brief)}</p>
+    <div class="callout">${esc(ch.baselineNote)}。通过门槛：${ch.gate === 'anomaly-f1' ? 'F1 ≥ 0.80 且超过基线 0.05' : ch.gate === 'ols-mae' ? '测试集 MAE 较均值基线改善 ≥ 15%' : '答案精确匹配'}。</div>
+  </div>
+
+  <div class="panel">
+    <h3 style="margin-top:0">提交你的信号</h3>
+    <form id="signalForm" data-form="submit-signal" data-challenge="${ch.id}">
+      <div class="form-grid">
+        <div class="form-field"><label>你的昵称（写入账本）</label><input type="text" name="contributor" value="${esc(app.pseudo)}" required /></div>
+        <div class="form-field"><label>信号类型</label><select name="signalType">${typeOptions}</select></div>
+        <div class="form-field full"><label>你的原始信号 <span class="hint">—— 用你自己的话描述现场观察 / 类比 / 假设，不必专业</span></label>
+          <textarea name="rawText" placeholder="例如：我在值班时发现，夜间 3 点左右某传感器会突然跳到 15 以上，也有几次掉到 6 以下，像是双向异常……" required></textarea></div>
+        ${fieldsHtml}
+      </div>
+      <div style="display:flex;gap:10px;margin-top:18px;flex-wrap:wrap">
+        <button class="btn btn-primary" type="submit">翻译成结构化假设 →</button>
+        <a class="btn btn-ghost" href="#/">取消</a>
+      </div>
+    </form>
+  </div>`;
+}
+
+function bindSubmit(root, app) {
+  const form = root.querySelector('#signalForm');
+  if (!form) return;
+  const ch = getChallenge(form.dataset.challenge);
+  // 条件字段显隐
+  const applyCond = () => {
+    const ruleSel = form.querySelector('[data-field="ruleType"]');
+    if (!ruleSel) return;
+    const v = ruleSel.value;
+    ch.fields.forEach((f) => {
+      if (!f.showWhen) return;
+      const wrap = form.querySelector(`[data-field-wrap="${f.key}"]`);
+      if (wrap) wrap.classList.toggle('field-hidden', !f.showWhen.ruleType.includes(v));
+    });
+  };
+  form.querySelectorAll('[data-field="ruleType"]').forEach((s) => s.addEventListener('change', applyCond));
+  applyCond();
+
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const fd = new FormData(form);
+    const fields = {};
+    for (const f of ch.fields) {
+      fields[f.key] = f.type === 'multiselect' ? fd.getAll(f.key) : (fd.get(f.key) || '');
+    }
+    const input = {
+      contributor: (fd.get('contributor') || '匿名').trim(),
+      signalType: fd.get('signalType'),
+      rawText: (fd.get('rawText') || '').trim(),
+      fields,
+    };
+    if (!input.rawText) { app.toast('请先填写你的原始信号', 'err'); return; }
+    savePseudo(input.contributor);
+    app.pseudo = input.contributor;
+    const translation = translateSignal(ch, input);
+    app.draft = { challengeId: ch.id, ...input, translation };
+    saveDraft(app.draft);
+    app.navigate(`#/translate/${ch.id}`);
+  });
+}
+
+/* ============================ 翻译工作台 ============================ */
+function translateView(app, id) {
+  const ch = getChallenge(id);
+  const d = app.draft;
+  if (!ch || !d || d.challengeId !== id) {
+    return `<div class="empty"><div class="big">🧭</div>没有待翻译的信号。<br><a class="btn btn-primary" style="margin-top:14px" href="#/">去挑战广场提交</a></div>`;
+  }
+  const t = d.translation;
+  return `
+  ${stepper(2)}
+  <div class="panel">
+    <div class="meta-row" style="margin-bottom:10px">${boardBadge(ch.board)}<span class="chip gate">${gateLabel(ch.gate)}</span>
+      <span class="chip ${t.method === 'llm' ? 'pass' : 'pending'}" id="methodBadge">${t.method === 'llm' ? 'LLM 翻译' : t.method === 'local-rule-fallback' ? '本地规则（LLM 失败回退）' : '本地确定性翻译'}</span>
+    </div>
+    <h2>翻译工作台</h2>
+    <p class="prose">AI 只做<strong>结构化与转译</strong>，不改变你的原始信号；原文与翻译都会写入账本，可审计。</p>
+
+    <h3>① 你的原始信号（保留溯源）</h3>
+    <div class="artifact">${esc(d.rawText)}</div>
+
+    <h3>② 结构化假设</h3>
+    <div class="callout">${esc(t.hypothesis)}</div>
+
+    <h3>③ 可被闸门执行的工件（artifact）</h3>
+    <div class="artifact" id="artifactBlock">${esc(JSON.stringify(t.artifact, null, 2))}</div>
+    ${t.llmError ? `<div class="callout warn">LLM 不可用，已回退本地引擎：${esc(t.llmError)}</div>` : ''}
+
+    <details style="margin-top:14px">
+      <summary class="small muted" style="cursor:pointer">可选：接入 OpenAI 兼容大模型（密钥仅存于本浏览器 localStorage，不随仓库上传）</summary>
+      <form id="settingsForm" class="form-grid" style="margin-top:12px" autocomplete="off">
+        <div class="form-field"><label>API Base</label><input type="text" id="setApiBase" placeholder="https://api.openai.com/v1" value="${esc(app.settings.apiBase || '')}"></div>
+        <div class="form-field"><label>模型名</label><input type="text" id="setModel" placeholder="gpt-4o-mini" value="${esc(app.settings.model || '')}"></div>
+        <div class="form-field full"><label>API Key</label><input type="password" id="setApiKey" placeholder="sk-..." autocomplete="new-password" value="${esc(app.settings.apiKey || '')}"></div>
+        <div class="form-field full" style="display:flex;gap:10px;margin-top:2px">
+          <button class="btn btn-ghost btn-sm" type="submit">保存设置</button>
+          <button class="btn btn-ghost btn-sm" type="button" data-action="retranslate-llm">用 LLM 重新翻译</button>
+        </div>
+      </form>
+    </details>
+
+    <div style="display:flex;gap:10px;margin-top:20px;flex-wrap:wrap">
+      <button class="btn btn-primary" data-action="run-gate">运行验证闸门 →</button>
+      <a class="btn btn-ghost" href="#/submit/${ch.id}">返回修改</a>
+    </div>
+  </div>`;
+}
+
+function bindTranslate(root, app) {
+  root.querySelector('#settingsForm')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const s = {
+      apiBase: root.querySelector('#setApiBase').value.trim(),
+      model: root.querySelector('#setModel').value.trim(),
+      apiKey: root.querySelector('#setApiKey').value.trim(),
+    };
+    app.settings = s; saveSettings(s);
+    app.toast('设置已保存在本地浏览器', 'ok');
+  });
+  root.querySelector('[data-action="retranslate-llm"]')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget; btn.disabled = true; btn.textContent = '翻译中…';
+    const ch = getChallenge(app.draft.challengeId);
+    const tr = await translateWithLLM(ch, app.draft, app.settings);
+    app.draft.translation = tr; saveDraft(app.draft);
+    app.toast(tr.method === 'llm' ? 'LLM 翻译完成' : 'LLM 不可用，已用本地引擎', tr.method === 'llm' ? 'ok' : 'err');
+    app.render();
+  });
+  root.querySelector('[data-action="run-gate"]')?.addEventListener('click', () => {
+    const ch = getChallenge(app.draft.challengeId);
+    const gateResult = evaluate(ch, app.draft.translation.artifact, app.datasets);
+    app.draft.gateResult = gateResult; saveDraft(app.draft);
+    app.navigate(`#/gate/${ch.id}`);
+  });
+}
+
+/* ============================ 验证闸门 ============================ */
+function gateView(app, id) {
+  const ch = getChallenge(id);
+  const d = app.draft;
+  if (!ch || !d || d.challengeId !== id || !d.gateResult) {
+    return `<div class="empty"><div class="big">🚦</div>还没有闸门结果。<br><a class="btn btn-primary" style="margin-top:14px" href="#/">去提交</a></div>`;
+  }
+  const r = d.gateResult;
+  const METRIC_LABEL = {
+    f1: 'F1', precision: '精确率', recall: '召回率', accuracy: '准确率',
+    mae: 'MAE', baselineMae: '基线 MAE', improvement: '改善幅度',
+    submitted: '你的答案', correct: '正确答案',
+  };
+  const fmtMetric = (k, v) => (k === 'improvement' && typeof v === 'number' ? `${(v * 100).toFixed(1)}%` : String(v));
+  const metrics = Object.entries(r.metrics || {}).map(([k, v]) => {
+    const good = (['f1', 'precision', 'recall', 'improvement', 'accuracy'].includes(k)) && r.passed;
+    return `<div class="metric"><div class="k">${METRIC_LABEL[k] || k}</div><div class="v ${good ? 'good' : ''}">${fmtMetric(k, v)}</div></div>`;
+  }).join('');
+  const extra = r.baseline ? `<div class="metric"><div class="k">基线 F1</div><div class="v">${r.baseline.f1}</div></div>` : '';
+  const oracle = r.oracle ? `<div class="metric"><div class="k">oracle 上限 F1</div><div class="v">${r.oracle.f1}</div></div>` : '';
+  const explain = r.explain ? `<div class="callout">${esc(r.explain)}</div>` : '';
+
+  return `
+  ${stepper(3)}
+  <div class="panel">
+    <div class="meta-row" style="margin-bottom:10px">${boardBadge(ch.board)}<span class="chip gate">${gateLabel(ch.gate)}</span></div>
+    <h2>验证闸门结果</h2>
+    <div class="verdict ${r.passed ? 'pass' : 'fail'}" style="margin:14px 0">
+      <span class="ico">${r.passed ? '✅' : '⛔'}</span>
+      <div>${r.passed ? '通过预注册门槛，可写入归属账本并计为「已验证贡献」。' : '未通过门槛：可写入账本留痕（标记未通过、不计入已验证），或修改后重提。'}<br><span class="small">${esc(r.reason)}</span></div>
+    </div>
+    <div class="metric-grid">${metrics}${extra}${oracle}</div>
+    ${explain}
+    <div class="callout">门槛在跑之前写死：${ch.gate === 'anomaly-f1' ? 'F1≥0.80 且超过基线 0.05' : ch.gate === 'ols-mae' ? 'MAE 较基线改善≥15%' : '精确匹配'}。闸门只认指标，不认人气。</div>
+
+    <div style="display:flex;gap:10px;margin-top:18px;flex-wrap:wrap">
+      <button class="btn ${r.passed ? 'btn-success' : 'btn-ghost'}" data-action="write-ledger">${r.passed ? '写入归属账本 →' : '仍写入账本（未通过·不计分）'}</button>
+      <a class="btn btn-primary" href="#/submit/${ch.id}">${r.passed ? '再提交一条' : '修改后重提'}</a>
+      <a class="btn btn-ghost" href="#/translate/${ch.id}">返回翻译</a>
+      <a class="btn btn-ghost" href="#/ledger">查看账本</a>
+    </div>
+  </div>`;
+}
+
+function bindGate(root, app) {
+  root.querySelector('[data-action="write-ledger"]')?.addEventListener('click', () => {
+    const d = app.draft;
+    const ch = getChallenge(d.challengeId);
+    const { ledger, entry } = appendEntry(app.ledger, {
+      contributor: d.contributor, challengeId: ch.id, board: ch.board, signalType: d.signalType,
+      rawText: d.rawText, translation: d.translation, gateResult: d.gateResult,
+    });
+    app.ledger = ledger; saveLedger(ledger); clearDraft(); app.draft = null;
+    app.toast(d.gateResult.passed ? `已入账本 #${entry.seq}（已验证），哈希链已延伸` : `已入账本 #${entry.seq}（未通过·不计分），哈希链已延伸`, d.gateResult.passed ? 'ok' : 'err');
+    app.navigate('#/ledger');
+  });
+}
+
+/* ============================ 归属账本 ============================ */
+function ledgerView(app) {
+  const chain = verifyChain(app.ledger);
+  const entries = [...app.ledger.entries].reverse();
+  const rows = entries.map((e) => {
+    const isCorr = e.kind === 'correction';
+    const gate = e.gate;
+    const status = isCorr
+      ? `<span class="chip pending">纠错 → #${e.correctsSeq}</span>`
+      : gate?.passed ? `<span class="chip pass">已验证</span>` : `<span class="chip fail">未通过</span>`;
+    return `
+    <div class="ledger-entry ${isCorr ? 'correction' : ''}">
+      <div class="ledger-head">
+        <span class="ledger-seq">#${e.seq}</span>
+        <span class="ledger-who">${esc(e.contributor)}</span>
+        ${boardBadge(e.board)}
+        <span class="chip">${signalLabel(e.signalType)}</span>
+        ${status}
+        <span class="ledger-time">${fmtTime(e.ts)}</span>
+      </div>
+      <div class="ledger-body">
+        ${isCorr
+          ? `<div class="raw">纠错条目：${esc(e.rawText)}</div>`
+          : `<div class="raw">${esc(e.rawText)}</div>
+             ${e.translation ? `<div class="small muted">翻译：${esc(e.translation.hypothesis)}</div>` : ''}
+             ${gate ? `<div class="small" style="margin-top:4px">闸门：${esc(gate.reason || '')}</div>` : ''}`}
+        <div class="hashline"><b>hash</b><span>${esc(e.hash)}</span><span>prev</span><span>${esc(e.prevHash.slice(0, 10))}…</span></div>
+        ${!isCorr ? `<div style="margin-top:8px"><button class="btn btn-ghost btn-sm" data-action="toggle-correct" data-seq="${e.seq}">追加纠错（负向条目）</button>
+          <form class="correct-form" data-form="correct" data-seq="${e.seq}" style="display:none;margin-top:8px;gap:8px">
+            <textarea name="note" rows="2" placeholder="说明这条贡献哪里错了 / 应如何修正（不改写原条目，只追加）" style="min-height:60px"></textarea>
+            <button class="btn btn-primary btn-sm" type="submit">提交纠错</button>
+          </form></div>` : ''}
+      </div>
+    </div>`;
+  }).join('');
+
+  return `
+  <div class="section-head">
+    <div><h2>归属账本</h2><div class="sub">append-only · 哈希链 · 纠错只追加不改写</div></div>
+    <div class="toolbar" style="margin:0">
+      <button class="btn btn-ghost btn-sm" data-action="verify-chain">校验哈希链</button>
+      <button class="btn btn-ghost btn-sm" data-action="export-ledger">导出 JSON</button>
+      <button class="btn btn-danger btn-sm" data-action="reset-ledger">清空演示数据</button>
+    </div>
+  </div>
+  <div class="panel" id="chainBanner">
+    <div class="${chain.valid ? 'chain-ok' : 'chain-bad'}">${chain.valid ? `✓ 哈希链完整：${chain.count} 条记录` : `✗ 链在 #${chain.brokenAt} 断裂：${esc(chain.reason)}`}</div>
+    <div class="small muted" style="margin-top:6px">账本是“账本为根、状态为缓存”架构的演示：持久与可纠正性正交，纠错通过负向条目实现，而不是覆盖历史。</div>
+  </div>
+  ${entries.length ? `<div class="ledger-list">${rows}</div>` : `<div class="empty"><div class="big">📒</div>账本还是空的。<br>去挑战广场提交第一条信号吧。<br><a class="btn btn-primary" style="margin-top:14px" href="#/">前往挑战广场</a></div>`}`;
+}
+
+function bindLedger(root, app) {
+  root.querySelector('[data-action="verify-chain"]')?.addEventListener('click', () => {
+    const v = verifyChain(app.ledger);
+    const banner = root.querySelector('#chainBanner');
+    banner.innerHTML = `<div class="${v.valid ? 'chain-ok' : 'chain-bad'}">${v.valid ? `✓ 哈希链完整：${v.count} 条记录` : `✗ 链在 #${v.brokenAt} 断裂：${esc(v.reason)}`}</div>`;
+    app.toast(v.valid ? '哈希链校验通过' : '检测到篡改', v.valid ? 'ok' : 'err');
+  });
+  root.querySelector('[data-action="export-ledger"]')?.addEventListener('click', () => {
+    const blob = new Blob([JSON.stringify(app.ledger, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `signalfield-ledger-${Date.now()}.json`;
+    a.click(); URL.revokeObjectURL(a.href);
+    app.toast('账本已导出', 'ok');
+  });
+  root.querySelector('[data-action="reset-ledger"]')?.addEventListener('click', () => {
+    if (!confirm('确定清空本地演示账本？此操作不可撤销。')) return;
+    app.ledger = createLedger();
+    saveLedger(app.ledger);
+    app.toast('已清空', 'ok');
+    app.render();
+  });
+  root.querySelectorAll('[data-action="toggle-correct"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const form = root.querySelector(`.correct-form[data-seq="${btn.dataset.seq}"]`);
+      if (form) form.style.display = form.style.display === 'none' ? 'flex' : 'none';
+    });
+  });
+  root.querySelectorAll('form[data-form="correct"]').forEach((form) => {
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const note = new FormData(form).get('note') || '';
+      if (!note.trim()) { app.toast('请填写纠错说明', 'err'); return; }
+      const { ledger } = appendCorrection(app.ledger, { contributor: app.pseudo, correctsSeq: Number(form.dataset.seq), note: note.trim() });
+      app.ledger = ledger; saveLedger(ledger);
+      app.toast('纠错条目已追加，原条目未改动', 'ok');
+      app.render();
+    });
+  });
+}
+/* ============================ 排行榜 ============================ */
+function leaderboardView(app) {
+  const lb = aggregateLeaderboard(app.ledger);
+  const rows = lb.contributors.map((c, i) => `
+    <tr>
+      <td><span class="rank ${i < 3 ? 'r' + (i + 1) : ''}">${i + 1}</span></td>
+      <td><b>${esc(c.contributor)}</b></td>
+      <td class="num">${c.verified}</td>
+      <td class="num">${c.total}</td>
+      <td class="num">${c.challenges}</td>
+      <td>${Object.entries(c.boards).map(([b, n]) => `<span class="chip" style="background:${BOARDS[b]?.color || '#888'}22;color:${BOARDS[b]?.color || '#888'}">${BOARDS[b]?.label || b} ${n}</span>`).join(' ') || '<span class="muted">—</span>'}</td>
+    </tr>`).join('');
+  const boardRows = lb.boards.map((b) => `
+    <tr><td><span class="board-dot" style="background:${BOARDS[b.board]?.color}"></span>${BOARDS[b.board]?.label || b.board}</td>
+      <td class="num">${b.verified}</td><td class="num">${b.total}</td>
+      <td class="num">${b.total ? Math.round(100 * b.verified / b.total) : 0}%</td></tr>`).join('');
+  return `
+  <div class="section-head"><div><h2>贡献者排行榜</h2><div class="sub">只统计通过客观闸门的贡献；未通过的尝试仍留在账本，但不计分</div></div></div>
+  <div class="panel">
+    <div class="table-wrap"><table>
+      <thead><tr><th>#</th><th>贡献者</th><th class="num">已验证</th><th class="num">总提交</th><th class="num">覆盖挑战</th><th>板块分布</th></tr></thead>
+      <tbody>${rows || '<tr><td colspan="6" class="center muted">还没有已验证贡献，去提交第一条。</td></tr>'}</tbody>
+    </table></div>
+  </div>
+  <div class="panel">
+    <h3 style="margin-top:0">板块验证率</h3>
+    <div class="table-wrap"><table>
+      <thead><tr><th>板块</th><th class="num">已验证</th><th class="num">总提交</th><th class="num">通过率</th></tr></thead>
+      <tbody>${boardRows || '<tr><td colspan="4" class="center muted">暂无数据</td></tr>'}</tbody>
+    </table></div>
+  </div>`;
+}
+
+/* ============================ 研究设计（预注册） ============================ */
+function preregView() {
+  return `
+  <div class="section-head"><div><h2>研究设计 · 预注册</h2><div class="sub">先写死门槛再跑，避免“4/5 对 3/5”式的自欺</div></div></div>
+  <div class="panel prose">
+    <h3>核心主张（可证伪）</h3>
+    <p>不是“什么都不懂的人解决问题”，而是：<strong>带着另一个场域知识/视角的人，经 AI 翻译与可验证闸门，把信号送进研究场域。</strong>本平台是该主张的最小可运行实验台。</p>
+
+    <h3>三臂对照（等预算：同等 AI 调用量 + 同等人数/时长）</h3>
+    <ul>
+      <li><strong>A · 专家 + AI</strong>：基线，由具备领域训练的参与者使用 AI 完成。</li>
+      <li><strong>B · 新手 + AI 翻译流</strong>：完整 UGR 流程（提交 → 结构化 → 闸门 → 账本）。</li>
+      <li><strong>C · 新手裸提交</strong>：无 AI 翻译、无闸门，用于分离“人群”与“翻译+闸门”各自的效应。</li>
+    </ul>
+
+    <h3>指标</h3>
+    <ul>
+      <li>相对真值的解质量（主指标：F1 / MAE / 精确匹配）；</li>
+      <li>被采纳且过闸的“新手来源组件”占比（账本溯源）；</li>
+      <li>达到验证解的时间；</li>
+      <li>“重要贡献”操作定义：<strong>新手来源 + 被采纳 + 过闸 + 在 A 臂同等预算下未产出</strong>（反事实）。</li>
+    </ul>
+
+    <h3>门槛（跑前固定，沿用保守判据）</h3>
+    <ul>
+      <li>B 相对 A 在至少 1 个问题族上，主指标提升超过噪声量级：两个 95% 区间不重叠，或精确检验 p&lt;0.05 且效应量大于预设最小有意义差；</li>
+      <li>新手来源过闸组件占比的 95% CI 下界 &gt; 0；</li>
+      <li>负对照：C 臂原始贡献的过闸率必须显著低于 B，证明价值来自“翻译 + 闸门”这个栈，而不是人群本身。</li>
+    </ul>
+
+    <div class="callout danger"><strong>证伪条件：</strong>若 B 不优于 A，或 B 与 C 无差异（AI 翻译无用），则“全民贡献”主张被否，产品定位退回“AI agent 调度 / 众包标注”，不再讲“无知者改变科学”。</div>
+
+    <h3>当前内置的三个可验证问题族</h3>
+    <ul>
+      <li><strong>异常检测（F1 闸门）</strong>：240 点传感器时序 + 14 个植入异常，隐藏标签，基线 F1≈0.67，oracle≈0.96；</li>
+      <li><strong>回归预测（MAE 闸门）</strong>：120 行能耗数据，真信号 x1/x2、干扰项 x3，阈值为较均值基线改善 ≥15%；</li>
+      <li><strong>形式谜题（精确匹配）</strong>：数列答案，闸门精确匹配。</li>
+    </ul>
+    <p class="small muted">注：当前为客户端演示，答案键随包发布；正式实验应把闸门置于服务端并使用独立的隐藏测试集，避免调参泄漏。</p>
+  </div>`;
+}
+
+/* ============================ 关于 ============================ */
+function aboutView() {
+  return `
+  <div class="section-head"><div><h2>关于 SignalField</h2><div class="sub">跨场域全民研究的最小可运行原型</div></div></div>
+  <div class="panel prose">
+    <h3>定位</h3>
+    <p>SignalField（信号场）是 UGR（User-Generated Research）的一个原型：普通人贡献来自<strong>另一个场域</strong>的观察、类比与问题，AI 负责把它们翻译成可检验的结构化假设，客观闸门负责裁决，哈希链账本负责溯源与纠错。</p>
+    <h3>架构（账本为根，状态为缓存）</h3>
+    <ul>
+      <li><strong>账本</strong>：append-only、哈希链、纠错以负向条目追加，是唯一的持久事实来源；</li>
+      <li><strong>状态/缓存</strong>：当前草稿与翻译结果只存在会话/本地，可丢弃、可重建；</li>
+      <li><strong>闸门</strong>：F1 / MAE / 精确匹配，预注册门槛，基线与 oracle 并列；</li>
+      <li><strong>翻译器</strong>：本地确定性引擎离线可用；可选 OpenAI 兼容 LLM，密钥仅存浏览器本地。</li>
+    </ul>
+    <h3>诚实边界</h3>
+    <ul>
+      <li>这是<strong>客户端演示</strong>：答案键与评测逻辑随静态包发布，不能用于真实的学术结论；生产环境需服务端隐藏评测与账号体系。</li>
+      <li>哈希链是<strong>完整性自检</strong>（cyrb53），不是密码学签名，不防持有源码者的主动伪造。</li>
+      <li>“全民贡献”目前是<strong>待检验假设</strong>，不是已证明的结论；见“研究设计”页的预注册与证伪条件。</li>
+      <li>本项目不收集任何个人数据到服务器；账本仅存于你的浏览器 localStorage，可导出/清空。</li>
+    </ul>
+    <h3>技术栈</h3>
+    <p>原生 ES Modules + 原生 CSS，无构建步骤、无运行时依赖；Node 内置测试覆盖引擎与账本。可直接部署到 GitHub Pages。</p>
+    <p><a class="btn btn-primary" href="https://github.com/zhounan111maker/signalfield" target="_blank" rel="noopener">在 GitHub 查看源码</a></p>
+  </div>`;
+}
+
+export const Views = {
+  home: { render: home, bind: bindHome },
+  submit: { render: submitView, bind: bindSubmit },
+  translate: { render: translateView, bind: bindTranslate },
+  gate: { render: gateView, bind: bindGate },
+  ledger: { render: ledgerView, bind: bindLedger },
+  leaderboard: { render: leaderboardView },
+  prereg: { render: preregView },
+  about: { render: aboutView },
+};

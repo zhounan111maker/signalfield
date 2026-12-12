@@ -1,0 +1,34 @@
+{
+  "name": "signalfield",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "SignalField 信号场 · 跨场域全民研究（UGR）最小可运行原型：AI 翻译 + 可验证闸门 + 哈希链归属账本。",
+  "scripts": {
+    "test": "node tests/run-tests.mjs && node tests/smoke-views.mjs",
+    "test:unit": "node tests/run-tests.mjs",
+    "test:views": "node tests/smoke-views.mjs",
+    "serve": "python3 -m http.server 8000"
+  },
+  "keywords": [
+    "UGR",
+    "user-generated-research",
+    "citizen-science",
+    "crowdsourcing",
+    "verification-gate",
+    "hash-chain-ledger",
+    "ai-translation",
+    "static-site",
+    "github-pages"
+  ],
+  "author": "Yipeng Ma <3357424029@qq.com> (Independent Researcher)",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/zhounan111maker/signalfield.git"
+  },
+  "homepage": "https://zhounan111maker.github.io/signalfield/",
+  "engines": {
+    "node": ">=18"
+  }
+}
