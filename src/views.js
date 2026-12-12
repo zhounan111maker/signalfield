@@ -141,7 +141,7 @@ function submitView(app, id) {
     <h3 style="margin-top:0">提交你的信号</h3>
     <form id="signalForm" data-form="submit-signal" data-challenge="${ch.id}">
       <div class="form-grid">
-        <div class="form-field"><label>你的昵称（写入账本）</label><input type="text" name="contributor" value="${esc(app.pseudo)}" required /></div>
+        <div class="form-field"><label>你的昵称（写入账本）</label><input type="text" name="contributor" value="${esc(app.pseudo)}" autocomplete="nickname" required /></div>
         <div class="form-field"><label>信号类型</label><select name="signalType">${typeOptions}</select></div>
         <div class="form-field full"><label>你的原始信号 <span class="hint">—— 用你自己的话描述现场观察 / 类比 / 假设，不必专业</span></label>
           <textarea name="rawText" placeholder="例如：我在值班时发现，夜间 3 点左右某传感器会突然跳到 15 以上，也有几次掉到 6 以下，像是双向异常……" required></textarea></div>
@@ -226,8 +226,8 @@ function translateView(app, id) {
     <details style="margin-top:14px">
       <summary class="small muted" style="cursor:pointer">可选：接入 OpenAI 兼容大模型（密钥仅存于本浏览器 localStorage，不随仓库上传）</summary>
       <form id="settingsForm" class="form-grid" style="margin-top:12px" autocomplete="off">
-        <div class="form-field"><label>API Base</label><input type="text" id="setApiBase" placeholder="https://api.openai.com/v1" value="${esc(app.settings.apiBase || '')}"></div>
-        <div class="form-field"><label>模型名</label><input type="text" id="setModel" placeholder="gpt-4o-mini" value="${esc(app.settings.model || '')}"></div>
+        <div class="form-field"><label>API Base</label><input type="text" id="setApiBase" name="apiBase" autocomplete="off" placeholder="https://api.openai.com/v1" value="${esc(app.settings.apiBase || '')}"></div>
+        <div class="form-field"><label>模型名</label><input type="text" id="setModel" name="model" autocomplete="off" placeholder="gpt-4o-mini" value="${esc(app.settings.model || '')}"></div>
         <div class="form-field full"><label>API Key</label><input type="password" id="setApiKey" placeholder="sk-..." autocomplete="new-password" value="${esc(app.settings.apiKey || '')}"></div>
         <div class="form-field full" style="display:flex;gap:10px;margin-top:2px">
           <button class="btn btn-ghost btn-sm" type="submit">保存设置</button>
