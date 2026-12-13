@@ -44,6 +44,10 @@ function publicChallenge(c) {
     id: c.id, board: c.board, title: c.title, gate: c.gate,
     summary: c.summary, brief: c.brief, baselineNote: c.baselineNote,
     fields: c.fields, pass: c.pass, signalTypes: c.signalTypes,
+    // v0.3 公开题目侧元数据（均不含隐藏标签/真值/系数；chart 仅为公开示意与公开观测）
+    story: c.story, difficulty: c.difficulty, durationMin: c.durationMin,
+    audience: c.audience, tags: c.tags, chart: c.chart, hint: c.hint,
+    ruleFeatures: c.ruleFeatures, rankItems: c.rankItems, topK: c.topK,
   };
 }
 

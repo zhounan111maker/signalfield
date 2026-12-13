@@ -1,4 +1,4 @@
-// src/store.js — 本地持久化（账本 / 设置 / 昵称）。纯浏览器侧，无后端。
+// src/store.js — 本地持久化（账本 / 设置 / 昵称 / 场域身份 / 引导）。纯浏览器侧，无后端。
 import { createLedger, verifyChain } from './engine.js';
 
 const LEDGER_KEY = 'signalfield.ledger.v1';
@@ -6,6 +6,8 @@ const SETTINGS_KEY = 'signalfield.settings.v1';
 const PSEUDO_KEY = 'signalfield.pseudo.v1';
 const DRAFT_KEY = 'signalfield.draft.v1';
 const CUSTOM_KEY = 'signalfield.challenges.v1';
+const PROFILE_KEY = 'signalfield.profile.v1';
+const ONBOARD_KEY = 'signalfield.onboarded.v1';
 
 export function loadLedger() {
   try {
@@ -61,4 +63,23 @@ export function loadCustomPacks() {
 export function saveCustomPacks(packs) {
   localStorage.setItem(CUSTOM_KEY, JSON.stringify(packs || []));
 }
+
+// 场域身份：{ name, fields: [fieldId...], role? }。用于推荐、溯源与成就，不做任何服务器上传。
+export function loadProfile() {
+  try {
+    const p = JSON.parse(localStorage.getItem(PROFILE_KEY) || 'null');
+    if (p && typeof p === 'object') return { name: p.name || '', fields: Array.isArray(p.fields) ? p.fields : [], role: p.role || '' };
+  } catch { /* ignore */ }
+  return { name: '', fields: [], role: '' };
+}
+export function saveProfile(p) {
+  localStorage.setItem(PROFILE_KEY, JSON.stringify(p || { name: '', fields: [], role: '' }));
+}
+export function isOnboarded() {
+  try { return localStorage.getItem(ONBOARD_KEY) === '1'; } catch { return false; }
+}
+export function setOnboarded() {
+  try { localStorage.setItem(ONBOARD_KEY, '1'); } catch { /* ignore */ }
+}
+
 export { verifyChain };

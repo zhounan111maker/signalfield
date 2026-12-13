@@ -26,7 +26,10 @@ async function localEvaluate(challenge, artifact, app) {
       datasets[pack.challenge.datasetKey] = pack.dataset;
     }
   }
-  return core.evaluate(challenge, artifact, datasets);
+  const result = core.evaluate(challenge, artifact, datasets);
+  // 本地演示同样做“失败不剧透”脱敏：失败不回传正确答案/真值/真实 TopK，与服务端 UI 反馈一致，
+  // 也避免完整答案随 draft 持久化；通过后保留 oracle 上限作教学对照（答案本就随包，见 README 诚实边界）。
+  return core.sanitizeGateResult(result, challenge, { revealOracle: true });
 }
 
 export async function evaluateGate(challenge, artifact, app) {

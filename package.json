@@ -1,9 +1,9 @@
 {
   "name": "signalfield",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
-  "description": "SignalField 信号场 · 跨场域全民研究（UGR）最小可运行原型：AI 翻译 + 可验证闸门 + 哈希链归属账本 + 可选服务端隐藏闸门 + 挑战编辑器。",
+  "description": "SignalField 信号场 · 跨场域全民研究（UGR）：8 个跨场域挑战、6 类可验证闸门、场域身份与首次引导、纯 SVG 可视化、成就徽章、信号墙、哈希链归属账本、AI 翻译 + 可选服务端隐藏闸门 + 挑战编辑器。",
   "scripts": {
     "test": "node tests/run-tests.mjs && node tests/smoke-views.mjs && node tests/server-gate.test.mjs && node tests/editor-pack.test.mjs",
     "test:unit": "node tests/run-tests.mjs",
