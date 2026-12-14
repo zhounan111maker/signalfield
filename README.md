@@ -177,7 +177,7 @@ npm test
 ```bash
 git init
 git config user.name "Yipeng Ma"
-git config user.email "3357424029@qq.com"
+git config user.email "contact@immortality-program.example.org"
 git add .
 git commit -m "feat: SignalField v0.3.0（8 挑战 / 6 闸门 / 场域身份 / 信号墙 / 成就 / 可视化 / 统一脱敏）"
 git branch -M main
